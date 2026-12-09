@@ -2,74 +2,33 @@ name: Publish to npm
 
 on:
   workflow_dispatch:
-  pull_request:
+  push:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review, closed]
+    paths:
+      - 'src/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/publish.yml'
 
-permissions:
-  contents: write
-  pull-requests: write
-  id-token: write
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
 
 jobs:
-  version-bump:
-    runs-on: ubuntu-latest
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.action != 'closed' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.draft == false &&
-      !startsWith(github.event.pull_request.title, 'release:')
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
-          fetch-depth: 0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-
-      - name: Bump PR patch version
-        run: |
-          set -euo pipefail
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git fetch origin "${{ github.event.pull_request.base.ref }}:refs/remotes/origin/${{ github.event.pull_request.base.ref }}" --depth=1
-
-          BASE_VERSION=$(git show "origin/${{ github.event.pull_request.base.ref }}:package.json" | node -e "let input = ''; process.stdin.on('data', chunk => input += chunk); process.stdin.on('end', () => console.log(JSON.parse(input).version));")
-          CURRENT_VERSION=$(node -p "require('./package.json').version")
-          NEXT_VERSION=$(node -e "const [major, minor, patch] = process.argv[1].split('.').map(Number); console.log(`${major}.${minor}.${patch + 1}`);" "$BASE_VERSION")
-          IS_CURRENT_AT_LEAST_NEXT=$(node -e "const parse = version => version.split('.').map(Number); const [a, b, c] = parse(process.argv[1]); const [x, y, z] = parse(process.argv[2]); console.log(a > x || (a === x && (b > y || (b === y && c >= z))) ? 'true' : 'false');" "$CURRENT_VERSION" "$NEXT_VERSION")
-
-          if [ "$IS_CURRENT_AT_LEAST_NEXT" = "true" ]; then
-            echo "Package version is already $CURRENT_VERSION; no bump needed."
-            exit 0
-          fi
-
-          HUSKY=0 npm version "$NEXT_VERSION" --no-git-tag-version --ignore-scripts
-          git add package.json package-lock.json
-          git commit -m "release: v$NEXT_VERSION"
-          git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
-
   publish:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    concurrency:
-      group: publish-${{ github.event.pull_request.base.ref || github.ref }}
-      cancel-in-progress: false
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.merged == true &&
-       !startsWith(github.event.pull_request.title, 'release:'))
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      needs-bump: ${{ steps.version.outputs.needs-bump }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref || github.ref }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -77,30 +36,105 @@ jobs:
           node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Read package metadata
-        id: package
+      - name: Check npm version
+        id: version
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          echo "name=$(node -p 'require("./package.json").name')" >> "$GITHUB_OUTPUT"
-          echo "version=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
 
-      - name: Check published version
-        id: published
-        run: |
-          if npm view "${{ steps.package.outputs.name }}@${{ steps.package.outputs.version }}" version > /dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "${{ steps.package.outputs.name }}@${{ steps.package.outputs.version }} is already published; skipping npm publish."
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
+          NAME=$(node -p 'require("./package.json").name')
+          VERSION=$(node -p 'require("./package.json").version')
+          ENCODED_NAME=$(node -p 'process.argv[1].replace("/", "%2f")' "$NAME")
+          STATUS=$(curl --silent --show-error --retry 3 --max-time 30 --output /dev/null --write-out '%{http_code}' \
+            "https://registry.npmjs.org/$ENCODED_NAME/$VERSION")
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          case "$STATUS" in
+            404)
+              echo "unpublished=true" >> "$GITHUB_OUTPUT"
+              ;;
+            200)
+              echo "$NAME@$VERSION is already on npm."
+              if [[ "$GITHUB_EVENT_NAME" == "push" && ! "$BEFORE_SHA" =~ ^0+$ ]]; then
+                BEFORE_VERSION=$(git show "$BEFORE_SHA:package.json" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+                if [[ "$BEFORE_VERSION" == "$VERSION" ]] && ! git diff --quiet "$BEFORE_SHA" HEAD -- src package.json package-lock.json; then
+                  echo "needs-bump=true" >> "$GITHUB_OUTPUT"
+                fi
+              fi
+              ;;
+            *)
+              echo "::error::npm version lookup returned HTTP $STATUS."
+              exit 1
+              ;;
+          esac
 
       - name: Install dependencies
-        if: steps.published.outputs.exists != 'true'
+        if: steps.version.outputs.unpublished == 'true'
         run: npm ci
 
-      - name: Build
-        if: steps.published.outputs.exists != 'true'
+      - name: Build package
+        if: steps.version.outputs.unpublished == 'true'
         run: npm run build
 
       - name: Publish to npm
-        if: steps.published.outputs.exists != 'true'
+        if: steps.version.outputs.unpublished == 'true'
         run: npm publish --access public
+
+      - name: Verify public release
+        if: steps.version.outputs.needs-bump != 'true'
+        run: |
+          PACKAGE=$(node -p 'const {name, version} = require("./package.json"); name + "@" + version')
+          for attempt in {1..12}; do
+            if TARBALL=$(npm view "$PACKAGE" dist.tarball --prefer-online --fetch-retries=0) &&
+               [[ -n "$TARBALL" ]] && curl --head --fail --silent --show-error --max-time 15 "$TARBALL" > /dev/null; then
+              echo "$PACKAGE is available from npm."
+              exit 0
+            fi
+            if [[ "$attempt" -lt 12 ]]; then
+              sleep 30
+            fi
+          done
+          echo "::error::$PACKAGE is still unavailable from the public npm registry."
+          exit 1
+
+  bump-version:
+    needs: publish
+    if: needs.publish.outputs.needs-bump == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Bump patch version
+        id: bump
+        env:
+          PUBLISHED_VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          if [[ "$(node -p 'require("./package.json").version')" == "$PUBLISHED_VERSION" ]]; then
+            npm version patch --no-git-tag-version --ignore-scripts
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create version bump pull request
+        if: steps.bump.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: chore/npm-patch-release
+          base: main
+          delete-branch: true
+          add-paths: |
+            package.json
+            package-lock.json
+          commit-message: 'release: bump npm patch version'
+          title: 'release: bump npm patch version'
+          body: 'Merge to publish the package changes already on main.'

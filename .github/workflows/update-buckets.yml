@@ -3,24 +3,27 @@ name: Update Bucket Definitions
 on:
   schedule:
     - cron: '0 0 * * 0' # Run Sundays at midnight UTC
-  workflow_dispatch: # Allow manual trigger
+  workflow_dispatch:
 
 jobs:
   update-buckets:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: wiki-bucket-update
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
+          cache: npm
 
       - name: Install dependencies
         run: npm ci
@@ -32,30 +35,28 @@ jobs:
           key: bucket-schemas-${{ hashFiles('src/generated/definitions.ts') }}
           restore-keys: bucket-schemas-
 
-      - name: Sync Buckets
+      - name: Sync buckets
         run: npm run buckets
 
-      - name: Check for changes
-        id: git-check
+      - name: Prepare patch release for updated definitions
         run: |
-          git diff --exit-code || echo "changes=true" >> $GITHUB_OUTPUT
+          if ! git diff --quiet -- src/generated/definitions.ts; then
+            npm run build
+            npm version patch --no-git-tag-version --ignore-scripts
+          fi
 
-      - name: Generate branch timestamp
-        if: steps.git-check.outputs.changes == 'true'
-        id: timestamp
-        run: echo "value=$(date +'%Y%m%d-%H%M%S')" >> $GITHUB_OUTPUT
-
-      - name: Create Pull Request
-        if: steps.git-check.outputs.changes == 'true'
+      - name: Update pull request
         uses: peter-evans/create-pull-request@v6
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          commit-message: "chore: update bucket definitions"
-          title: "chore: update bucket definitions (${{ steps.timestamp.outputs.value }})"
-          body: |
-            This PR updates the bucket definitions based on the latest data from the OSRS Wiki.
-
-            Please review the changes to ensure no breaking changes are introduced.
-          branch: chore/update-buckets-${{ steps.timestamp.outputs.value }}
-          delete-branch: true
+          branch: chore/update-buckets
           base: main
+          delete-branch: true
+          add-paths: |
+            src/generated/definitions.ts
+            package.json
+            package-lock.json
+          commit-message: 'chore: update bucket definitions'
+          title: 'chore: update bucket definitions'
+          body: |
+            This PR updates the bucket definitions from the OSRS Wiki.
+            Review the generated changes before merging. Merging publishes the patch to npm.

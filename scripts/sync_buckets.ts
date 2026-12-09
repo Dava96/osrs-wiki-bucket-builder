@@ -130,20 +130,15 @@ async function fetchBucketList(): Promise<string[]> {
 /**
  * Fetches and parses the raw JSON content of a bucket definition.
  * @param title The full title of the bucket page.
- * @returns A partial record of field definitions, or null if parsing failed.
+ * @returns A partial record of field definitions.
  */
-async function fetchBucketSchema(title: string): Promise<Record<string, RawBucketField> | null> {
-    try {
-        const response = await apiClient.get(`${RAW_URL}${encodeURIComponent(title)}`, {
-            params: { action: 'raw' }
-        });
+async function fetchBucketSchema(title: string): Promise<Record<string, RawBucketField>> {
+    const response = await apiClient.get(`${RAW_URL}${encodeURIComponent(title)}`, {
+        params: { action: 'raw' },
+    });
 
-        const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
-        return data as Record<string, RawBucketField>;
-    } catch (e) {
-        console.error(`Failed to fetch schema for ${title}:`, e);
-        return null;
-    }
+    const data = typeof response.data === 'string' ? JSON.parse(response.data) : response.data;
+    return data as Record<string, RawBucketField>;
 }
 
 /**
@@ -222,6 +217,9 @@ function toPascalCase(str: string): string {
 async function main() {
     const cache = loadCache();
     const bucketList = await fetchBucketList();
+    if (bucketList.length === 0) {
+        throw new Error('The Wiki returned an empty bucket list.');
+    }
     console.log(`Found ${bucketList.length} buckets.`);
 
     const definitions: BucketDefinition[] = [];
@@ -235,25 +233,23 @@ async function main() {
 
         const schema = await fetchBucketSchema(title);
 
-        if (schema) {
-            const hash = hashSchema(schema);
-            const cached = cache[bucketId];
+        const hash = hashSchema(schema);
+        const cached = cache[bucketId];
 
-            if (cached && cached.hash === hash) {
-                cachedCount++;
-            } else {
-                fetchedCount++;
-                console.log(`Updated: ${bucketId}`);
-            }
-
-            newCache[bucketId] = { hash, schema };
-            const fields = Object.entries(schema).map(([k, v]) => processField(k, v));
-            definitions.push({
-                name: toPascalCase(bucketId),
-                originalName: bucketId,
-                fields,
-            });
+        if (cached && cached.hash === hash) {
+            cachedCount++;
+        } else {
+            fetchedCount++;
+            console.log(`Updated: ${bucketId}`);
         }
+
+        newCache[bucketId] = { hash, schema };
+        const fields = Object.entries(schema).map(([k, v]) => processField(k, v));
+        definitions.push({
+            name: toPascalCase(bucketId),
+            originalName: bucketId,
+            fields,
+        });
     }
 
     console.log(`${cachedCount} unchanged, ${fetchedCount} updated.`);
@@ -276,4 +272,7 @@ async function main() {
     }
 }
 
-main().catch(console.error);
+main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+});
