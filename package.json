@@ -10,7 +10,7 @@
   ],
   "scripts": {
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
-    "lint": "eslint \"src/**/*.ts\"",
+    "lint": "oxlint src",
     "format": "prettier --write \"src/**/*.{ts,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,json}\"",
     "pretest": "npm run lint",
@@ -41,31 +41,24 @@
     "url": "https://github.com/Dava96/osrs-wiki-bucket-builder/issues"
   },
   "devDependencies": {
-    "@babel/core": "^7.29.7",
-    "@babel/eslint-parser": "^7.29.7",
-    "@babel/plugin-syntax-typescript": "^7.29.7",
-    "@eslint/js": "^9.39.2",
     "@jest/globals": "^30.2.0",
     "@swc/core": "^1.15.43",
     "@swc/jest": "^0.2.39",
     "@types/jest": "^30.0.0",
     "@types/node": "^24.19.4",
     "axios": "^1.13.4",
-    "eslint": "^9.39.2",
-    "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-prettier": "^5.5.5",
-    "globals": "^17.3.0",
     "husky": "^9.1.7",
     "jest": "^30.2.0",
     "knip": "^6.25.0",
     "lint-staged": "^16.2.7",
+    "oxlint": "^1.97.0",
     "prettier": "^3.8.1",
     "typescript": "7.1.1-rc"
   },
   "lint-staged": {
     "src/**/*.ts": [
       "prettier --write",
-      "eslint --fix"
+      "oxlint --fix"
     ],
     "src/**/*.json": [
       "prettier --write"

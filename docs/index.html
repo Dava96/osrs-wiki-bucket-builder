@@ -247,7 +247,7 @@ console.log(whip?.value); // ✅ typed as number</code></pre>
         <h2>Core Concepts</h2>
         <div class="concept-box">
             <p><strong>What are Buckets?</strong> Buckets are structured data tables exposed by the OSRS Wiki through the <a href="https://meta.weirdgloop.org/w/Extension:Bucket/Usage" target="_blank" rel="noopener">Bucket extension</a>. Each bucket (e.g. <code>exchange</code>, <code>infobox_item</code>, <code>storeline</code>) contains rows and fields, similar to a SQL table.</p>
-            <p><strong>What does this library do?</strong> It provides a fluent TypeScript API that generates the Lua query strings the Wiki API expects. You chain methods like <code>.select()</code>, <code>.where()</code>, and <code>.join()</code>, and the builder outputs a correctly formatted Lua string. It never makes network requests — you handle fetching yourself.</p>
+            <p><strong>What does this library do?</strong> It provides a fluent TypeScript API that generates the Lua query strings the Wiki API expects. You chain methods like <code>.select()</code>, <code>.where()</code>, and <code>.join()</code>, and the builder outputs a correctly formatted Lua string. Use <code>.fetch()</code> to send the query through the builder, or <code>.toUrl()</code> to handle the request yourself.</p>
             <p><strong>How does type safety work?</strong> A sync script fetches the schema of every bucket from the Wiki and generates TypeScript interfaces. Your IDE will autocomplete bucket names and catch invalid field references at compile time.</p>
         </div>
 
@@ -449,6 +449,17 @@ const url = `https://oldschool.runescape.wiki/api.php?action=bucket&format=json&
         <p>Equivalent to <code>.run({ encodeURI: false })</code>:</p>
         <pre><code class="language-typescript">const lua = bucket('exchange').select('name', 'value').printSQL();</code></pre>
 
+        <h4>Fetching with a cache</h4>
+        <p>Use <code>.cache(ttlMs).fetch()</code> to fetch a typed response and reuse it for identical queries.</p>
+        <pre><code class="language-typescript">const response = await bucket('exchange')
+    .select('name', 'value')
+    .where('name', 'Abyssal whip')
+    .cache(60_000)
+    .fetch();
+
+console.log(response.first()?.value);</code></pre>
+        <p>The TTL is the maximum response age in milliseconds. <code>.cache()</code> uses five minutes and <code>.cache(0)</code> disables caching for that builder. Cached calls share responses in memory and combine concurrent requests for the same query. The cache only affects <code>.fetch()</code>.</p>
+
         <h4><code>BucketResponse</code> — response wrapper</h4>
         <p>Wraps the raw API response with convenient accessors:</p>
         <pre><code class="language-typescript">import { bucket, BucketResponse } from '@dava96/osrs-wiki-bucket-builder';
@@ -545,6 +556,8 @@ const query = bucket('infobox_item')
                 <tr><td><code>.run(options?)</code></td><td>Returns the Lua query string (URI-encoded by default)</td></tr>
                 <tr><td><code>.printSQL()</code></td><td>Returns the raw Lua query string</td></tr>
                 <tr><td><code>.toUrl()</code></td><td>Generates the full Wiki API URL, ready to <code>fetch()</code></td></tr>
+                <tr><td><code>.fetch()</code></td><td>Fetches a typed <code>BucketResponse</code> from the Wiki</td></tr>
+                <tr><td><code>.cache(ttlMs?)</code></td><td>Enables in-memory caching for <code>.fetch()</code> with a configurable TTL</td></tr>
             </tbody>
         </table>
 

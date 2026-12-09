@@ -2,6 +2,7 @@ import type { BucketName, BucketRegistry } from './generated/definitions.js';
 import { BUCKET_FIELDS } from './generated/definitions.js';
 import type { BucketMetaFields, SelectResult, ValidField } from './response-types.js';
 import type {
+    BucketApiResponse,
     BucketCondition,
     BucketHelperCondition,
     Operator,
@@ -9,10 +10,54 @@ import type {
     ScalarValue,
     SimpleCondition,
 } from './types.js';
-import { Bucket, QUERY_DEFAULTS } from './types.js';
+import { Bucket, BucketResponse, QUERY_DEFAULTS } from './types.js';
 
 /** Base URL for the OSRS Wiki Bucket API. */
 const BUCKET_API_BASE = 'https://oldschool.runescape.wiki/api.php';
+
+const DEFAULT_CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHED_QUERIES = 128;
+
+const cachedResponses = new Map<string, { receivedAt: number; response: BucketApiResponse }>();
+const pendingRequests = new Map<string, Promise<BucketApiResponse>>();
+
+async function requestBucket(url: string): Promise<BucketApiResponse> {
+    const response = await globalThis.fetch(url, { credentials: 'omit' });
+    if (!response.ok) {
+        throw new Error(`Bucket API request failed with HTTP ${response.status}`);
+    }
+    return (await response.json()) as BucketApiResponse;
+}
+
+async function requestCachedBucket(url: string, ttlMs: number): Promise<BucketApiResponse> {
+    const cached = cachedResponses.get(url);
+    if (cached && performance.now() - cached.receivedAt < ttlMs) {
+        return structuredClone(cached.response);
+    }
+
+    let pending = pendingRequests.get(url);
+    if (!pending) {
+        pending = requestBucket(url)
+            .then((response) => {
+                if (!response.error && Array.isArray(response.bucket)) {
+                    cachedResponses.delete(url);
+                    cachedResponses.set(url, { receivedAt: performance.now(), response });
+
+                    const oldest = cachedResponses.keys().next();
+                    if (cachedResponses.size > MAX_CACHED_QUERIES && !oldest.done) {
+                        cachedResponses.delete(oldest.value);
+                    }
+                }
+                return response;
+            })
+            .finally(() => {
+                pendingRequests.delete(url);
+            });
+        pendingRequests.set(url, pending);
+    }
+
+    return structuredClone(await pending);
+}
 
 /** Meta fields auto-injected into every select to match BucketMetaFields typing. */
 const META_FIELDS = ['page_name', 'page_name_sub'] as const;
@@ -61,6 +106,7 @@ export class BucketQueryBuilder<
     private limitValue: number = QUERY_DEFAULTS.LIMIT;
     private offsetValue: number = QUERY_DEFAULTS.OFFSET;
     private orderClauses: Array<{ field: string; direction: OrderByDirection }> = [];
+    private cacheTtlMs = 0;
     private aliasMap: Record<string, string> = {};
 
     constructor(bucket: TMain) {
@@ -373,6 +419,7 @@ export class BucketQueryBuilder<
         clone.whereClauses = JSON.parse(JSON.stringify(this.whereClauses)) as BucketCondition[];
         clone.limitValue = this.limitValue;
         clone.offsetValue = this.offsetValue;
+        clone.cacheTtlMs = this.cacheTtlMs;
         clone.orderClauses = [...this.orderClauses];
         return clone;
     }
@@ -605,6 +652,28 @@ export class BucketQueryBuilder<
         }
         const val = typeof valRaw === 'string' ? `'${this.escapeLuaString(valRaw)}'` : String(valRaw as ScalarValue);
         return `{ '${field}', '${cond[1]}', ${val} }`;
+    }
+
+    /**
+     * Reuses successful responses to identical fetches within this runtime.
+     * @param ttlMs Maximum response age in milliseconds. Defaults to five minutes. Pass zero to disable.
+     */
+    cache(ttlMs = DEFAULT_CACHE_TTL_MS): this {
+        if (!Number.isFinite(ttlMs) || ttlMs < 0) {
+            throw new RangeError('Cache TTL must be a finite, non-negative number of milliseconds.');
+        }
+        this.cacheTtlMs = ttlMs;
+        return this;
+    }
+
+    /**
+     * Sends the query to the Wiki and returns a typed response.
+     * Call .cache() to share successful responses and in-flight requests for identical queries.
+     */
+    async fetch(): Promise<BucketResponse<TSelected>> {
+        const url = `${this.toUrl()}&origin=*`;
+        const response = await (this.cacheTtlMs ? requestCachedBucket(url, this.cacheTtlMs) : requestBucket(url));
+        return BucketResponse.from(this, response as BucketApiResponse<TSelected>);
     }
 
     /**
