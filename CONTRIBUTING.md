@@ -39,7 +39,7 @@ osrs-wiki-bucket-builder/
 ## Getting Started
 
 ### Prerequisites
-- Node.js 20.19+ (20.x) or 22.12+
+- Node.js 20 or 22
 - npm
 
 ### Setup
@@ -57,6 +57,8 @@ npm test
 Tests are located in `src/tests/` and use Jest with ESM support. The test runner uses `--experimental-vm-modules` for ES module compatibility.
 
 ### Linting & Formatting
+
+On Node.js 20 or 22, Oxlint requires at least 20.19 or 22.12 respectively.
 ```bash
 npm run lint          # Checks for Oxlint errors
 npm run format        # Auto-fixes formatting with Prettier
