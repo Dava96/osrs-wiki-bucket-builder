@@ -32,6 +32,9 @@ jobs:
       - name: Check formatting
         run: npm run format:check
 
+      - name: Build package
+        run: npm run build
+
       - name: Test with coverage
         run: node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage --no-cache
 
