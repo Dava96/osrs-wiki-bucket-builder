@@ -39,7 +39,7 @@ osrs-wiki-bucket-builder/
 ## Getting Started
 
 ### Prerequisites
-- Node.js 20 or 22
+- Node.js 24 (see `.nvmrc`)
 - npm
 
 ### Setup
