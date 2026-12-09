@@ -26,7 +26,7 @@ osrs-wiki-bucket-builder/
 │       └── update-buckets.yml  # Nightly bucket definition sync
 ├── package.json
 ├── tsconfig.json
-└── eslint.config.js
+└── .oxlintrc.json
 ```
 
 ### Key Files
@@ -39,7 +39,7 @@ osrs-wiki-bucket-builder/
 ## Getting Started
 
 ### Prerequisites
-- Node.js 20 or 22
+- Node.js 20.19+ (20.x) or 22.12+
 - npm
 
 ### Setup
@@ -58,7 +58,7 @@ Tests are located in `src/tests/` and use Jest with ESM support. The test runner
 
 ### Linting & Formatting
 ```bash
-npm run lint          # Checks for ESLint errors
+npm run lint          # Checks for Oxlint errors
 npm run format        # Auto-fixes formatting with Prettier
 npm run format:check  # Checks formatting without modifying (used in CI)
 ```
@@ -106,7 +106,7 @@ https://oldschool.runescape.wiki/api.php?action=bucket&query=<your lua string>
 2. Make your changes and ensure all checks pass locally.
 3. Push your branch and open a Pull Request.
 4. CI will run automatically:
-   - **Lint** — ESLint checks on all `src/**/*.ts` files
+   - **Lint** — Oxlint checks on hand-written TypeScript under `src/`
    - **Format** — Prettier check to enforce consistent style
    - **Test** — Full test suite with coverage reporting
 5. PRs require all CI checks to pass before merging.
@@ -114,7 +114,7 @@ https://oldschool.runescape.wiki/api.php?action=bucket&query=<your lua string>
 ## Code Style
 
 - TypeScript with strict mode enabled.
-- ESLint with `typescript-eslint` for linting.
+- Oxlint with its correctness and performance rules for linting.
 - Prettier for formatting.
 - Methods and variables should read like English — prefer descriptive names over abbreviations.
 - No TODOs or shallow implementations — if a feature isn't ready, don't commit it.
